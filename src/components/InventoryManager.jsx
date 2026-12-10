@@ -162,6 +162,8 @@ export default function InventoryManager({
     imeisText: '',
     imei1: '',
     imei2: '',
+    serialNo1: '',
+    serialNo2: '',
     warranty: '1 Year Brand Warranty',
     termsAndConditions: [...DEFAULT_PRODUCT_TERMS],
     receivedDate: new Date().toISOString().split('T')[0],
@@ -272,14 +274,17 @@ export default function InventoryManager({
     setFormData(prev => {
       const next = { ...prev };
 
-      // 1. Assign to barcode or IMEI fields
+      // Keep scanned handset IMEIs separate from non-phone serial numbers.
       if (is15DigitImei || targetField === 'imei1' || targetField === 'imei2') {
+        const isMobile = ['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(next.category);
+        const firstKey = isMobile ? 'imei1' : 'serialNo1';
+        const secondKey = isMobile ? 'imei2' : 'serialNo2';
         if (targetField === 'imei2') {
-          next.imei2 = raw;
-        } else if (targetField === 'imei1' || !next.imei1) {
-          next.imei1 = raw;
-        } else if (!next.imei2) {
-          next.imei2 = raw;
+          next[secondKey] = raw;
+        } else if (targetField === 'imei1' || !next[firstKey]) {
+          next[firstKey] = raw;
+        } else if (!next[secondKey]) {
+          next[secondKey] = raw;
         }
       } else {
         next.barcode = raw;
@@ -436,6 +441,8 @@ export default function InventoryManager({
       imeisText: '',
       imei1: '',
       imei2: '',
+      serialNo1: '',
+      serialNo2: '',
       warranty: '1 Year Brand Warranty',
       termsAndConditions: [...DEFAULT_PRODUCT_TERMS],
       receivedDate: new Date().toISOString().split('T')[0],
@@ -485,6 +492,8 @@ export default function InventoryManager({
       imeisText: (item.imeis || []).join('\n'),
       imei1: item.units?.[0]?.imei1 || item.imeis?.[0] || '',
       imei2: item.units?.[0]?.imei2 || item.imeis?.[1] || '',
+      serialNo1: item.units?.[0]?.serialNo1 || item.serialNumbers?.[0] || (!['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(normalizedCategory) ? item.imeis?.[0] : '') || '',
+      serialNo2: item.units?.[0]?.serialNo2 || item.serialNumbers?.[1] || (!['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(normalizedCategory) ? item.imeis?.[1] : '') || '',
       warranty: item.warranty || '',
       termsAndConditions: normalizeProductTerms(item.termsAndConditions || item.terms),
       receivedDate: item.receivedDate || (item.createdAt ? item.createdAt.split('T')[0] : new Date().toISOString().split('T')[0]),
@@ -589,7 +598,7 @@ export default function InventoryManager({
       onOpenUsedMobileIntake?.();
       return;
     }
-    if (['New Mobiles', 'Used Mobiles'].includes(formData.category) && (!formData.imei1?.trim() || !formData.imei2?.trim())) {
+    if (['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) && (!formData.imei1?.trim() || !formData.imei2?.trim())) {
       alert('Please enter both IMEI 1 (SIM 1) and IMEI 2 (SIM 2 / eSIM) for mobile phones.');
       return;
     }
@@ -611,17 +620,22 @@ export default function InventoryManager({
       imagesMeta = editingItem?.images || null;
     }
 
-    const imeisArray = (formData.imeisText || '')
+    const identifiersArray = (formData.imeisText || '')
       .split('\n')
       .map(s => s.trim())
       .filter(Boolean);
 
-    if (formData.imei1 && !imeisArray.includes(formData.imei1.trim())) {
-      imeisArray.unshift(formData.imei1.trim());
+    const isMobileCategory = ['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category);
+    const primaryIdentifier = isMobileCategory ? formData.imei1 : formData.serialNo1;
+    const secondaryIdentifier = isMobileCategory ? formData.imei2 : formData.serialNo2;
+    if (primaryIdentifier && !identifiersArray.includes(primaryIdentifier.trim())) {
+      identifiersArray.unshift(primaryIdentifier.trim());
     }
-    if (formData.imei2 && !imeisArray.includes(formData.imei2.trim())) {
-      imeisArray.push(formData.imei2.trim());
+    if (secondaryIdentifier && !identifiersArray.includes(secondaryIdentifier.trim())) {
+      identifiersArray.push(secondaryIdentifier.trim());
     }
+    const imeisArray = identifiersArray;
+    const serialNumbersArray = isMobileCategory ? [] : identifiersArray;
 
     // IMEI 1 and IMEI 2 identify a single handset with dual SIMs; they must
     // not override the stock-unit quantity entered by the admin.
@@ -631,10 +645,12 @@ export default function InventoryManager({
     const rackVal = formData.rack.trim().toUpperCase() || 'R-01';
     const binVal = formData.bin.trim().toUpperCase() || 'B-01';
 
-    const unitRecords = (formData.imei1 || formData.imei2) ? [{
+    const unitRecords = (primaryIdentifier || secondaryIdentifier) ? [{
       unitId: editingItem?.units?.[0]?.unitId || `UNIT-${Date.now()}`,
-      imei1: formData.imei1?.trim() || '',
-      imei2: formData.imei2?.trim() || '',
+      imei1: isMobileCategory ? (formData.imei1?.trim() || '') : '',
+      imei2: isMobileCategory ? (formData.imei2?.trim() || '') : '',
+      serialNo1: isMobileCategory ? '' : (formData.serialNo1?.trim() || ''),
+      serialNo2: isMobileCategory ? '' : (formData.serialNo2?.trim() || ''),
       barcode: formData.barcode,
       color: formData.color,
       rack: rackVal,
@@ -676,6 +692,7 @@ export default function InventoryManager({
             barcode: (formData.barcode || '').trim(),
             codeFormat: formData.codeFormat || (formData.barcode?.includes('QR-') ? 'qr' : 'barcode'),
             imeis: imeisArray,
+            serialNumbers: serialNumbersArray,
             units: unitRecords,
             warranty: formData.warranty,
             termsAndConditions: normalizeProductTerms(formData.termsAndConditions),
@@ -714,6 +731,7 @@ export default function InventoryManager({
         barcode: (formData.barcode || '').trim(),
         codeFormat: formData.codeFormat || (formData.barcode?.includes('QR-') ? 'qr' : 'barcode'),
         imeis: imeisArray,
+        serialNumbers: serialNumbersArray,
         units: unitRecords,
         warranty: formData.warranty,
         termsAndConditions: normalizeProductTerms(formData.termsAndConditions),
@@ -798,7 +816,7 @@ export default function InventoryManager({
           <Search size={15} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
           <input
             type="text"
-            placeholder="Search / Scan barcode, model, IMEI..."
+            placeholder="Search / Scan barcode, model, IMEI or serial number..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="input-field"
@@ -910,7 +928,7 @@ export default function InventoryManager({
                 alignItems: 'center',
                 gap: '0.2rem'
               }}
-              title="Model-Wise, Colour-Wise & IMEI Directory"
+              title="Model, colour and unit identifier directory"
             >
               <Smartphone size={14} />
             </button>
@@ -1277,7 +1295,7 @@ export default function InventoryManager({
                       title="Inspect all registered IMEIs for this model"
                     >
                       <Smartphone size={10} />
-                      <span>{item.units?.length || item.imeis?.length} IMEIs</span>
+                      <span>{item.units?.length || item.serialNumbers?.length || item.imeis?.length} {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? 'IMEIs' : 'Serial Nos.'}</span>
                     </button>
                   )}
                 </div>
@@ -1542,7 +1560,7 @@ export default function InventoryManager({
                               cursor: 'pointer'
                             }}
                           >
-                            📱 {item.units?.length || item.imeis?.length} IMEIs
+                            {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? '📱' : '🔢'} {item.units?.length || item.serialNumbers?.length || item.imeis?.length} {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? 'IMEIs' : 'Serial Nos.'}
                           </button>
                         )}
                       </div>
@@ -1766,8 +1784,8 @@ export default function InventoryManager({
                         category: val,
                         subCategory: '',
                         capacity: '',
-                        ram: ['New Mobiles', 'Used Mobiles'].includes(val) ? (prev.ram || '8GB') : '',
-                        storage: ['New Mobiles', 'Used Mobiles'].includes(val) ? (prev.storage || '128GB') : '',
+                        ram: ['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(val) ? (prev.ram || '8GB') : '',
+                        storage: ['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(val) ? (prev.storage || '128GB') : '',
                         brand: brandStillValid ? prev.brand : (validBrands.includes('Universal') ? 'Universal' : validBrands[0])
                       }));
                     }
@@ -1869,7 +1887,7 @@ export default function InventoryManager({
               </div>
 
               {/* Product Specifications: only phones use RAM and storage */}
-              {['New Mobiles', 'Used Mobiles'].includes(formData.category) && <><div>
+              {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) && <><div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>RAM</label>
                 <select
                   value={
@@ -2629,10 +2647,11 @@ export default function InventoryManager({
                 />
               </div>
 
-              {/* IMEI 1 & IMEI 2 with Camera Scanner */}
+              {/* Phone IMEIs are reserved for handset categories; other stock uses serial numbers. */}
+              {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? <>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700 }}>IMEI 1 (SIM 1){['New Mobiles', 'Used Mobiles'].includes(formData.category) ? ' *' : ''}</label>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700 }}>IMEI 1 (SIM 1){['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? ' *' : ''}</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -2650,7 +2669,7 @@ export default function InventoryManager({
                   placeholder="15-digit IMEI 1"
                   value={formData.imei1 || ''}
                   onChange={(e) => setFormData(prev => ({ ...prev, imei1: e.target.value }))}
-                  required={['New Mobiles', 'Used Mobiles'].includes(formData.category)}
+                  required={['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category)}
                   className="input-field"
                   style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}
                 />
@@ -2658,7 +2677,7 @@ export default function InventoryManager({
 
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700 }}>IMEI 2 (SIM 2 / eSIM){['New Mobiles', 'Used Mobiles'].includes(formData.category) ? ' *' : ''}</label>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700 }}>IMEI 2 (SIM 2 / eSIM){['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? ' *' : ''}</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -2673,14 +2692,27 @@ export default function InventoryManager({
                 </div>
                 <input
                   type="text"
-                  placeholder={['New Mobiles', 'Used Mobiles'].includes(formData.category) ? '15-digit IMEI 2 (required)' : '15-digit IMEI 2'}
+                  placeholder={['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? '15-digit IMEI 2 (required)' : '15-digit IMEI 2'}
                   value={formData.imei2 || ''}
                   onChange={(e) => setFormData(prev => ({ ...prev, imei2: e.target.value }))}
-                  required={['New Mobiles', 'Used Mobiles'].includes(formData.category)}
+                  required={['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category)}
                   className="input-field"
                   style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}
                 />
               </div>
+              </> : <>
+              {[1, 2].map((serialIndex) => {
+                const serialKey = `serialNo${serialIndex}`;
+                const scanKey = serialIndex === 1 ? 'imei1' : 'imei2';
+                return <div key={serialKey}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 700 }}>Serial No. {serialIndex}{serialIndex === 2 ? ' (Optional)' : ''}</label>
+                    <button type="button" onClick={() => { setCameraScanTarget(scanKey); setShowCameraScanner(true); }} style={{ background: 'transparent', border: 'none', color: '#10B981', cursor: 'pointer', padding: 0 }} title={`Scan Serial No. ${serialIndex}`}><Camera size={13} /></button>
+                  </div>
+                  <input type="text" placeholder={`Enter or scan serial number ${serialIndex}`} value={formData[serialKey] || ''} onChange={(e) => setFormData(prev => ({ ...prev, [serialKey]: e.target.value }))} className="input-field" style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }} />
+                </div>;
+              })}
+              </>}
 
               {/* TERMS & CONDITIONS (SHOWN UPON SCANNING QR OR BARCODE) */}
               <div style={{
@@ -3165,7 +3197,7 @@ export default function InventoryManager({
           onScan={(scannedCode) => {
             handleBarcodeOrImeiScanned(scannedCode, cameraScanTarget);
           }}
-          title={cameraScanTarget === 'imei1' ? "Scan IMEI 1 Barcode" : cameraScanTarget === 'imei2' ? "Scan IMEI 2 Barcode" : "Scan Product Box Barcode"}
+            title={cameraScanTarget === 'imei1' ? `Scan ${['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? 'IMEI' : 'Serial No.'} 1` : cameraScanTarget === 'imei2' ? `Scan ${['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(formData.category) ? 'IMEI' : 'Serial No.'} 2` : "Scan Product Box Barcode"}
           description="Point your phone camera or webcam at the barcode on the box"
         />
       )}
@@ -3194,7 +3226,7 @@ export default function InventoryManager({
         />
       )}
 
-      {/* Quick IMEI Inspector Modal */}
+      {/* Quick unit identifier inspector */}
       {activeImeiViewerItem && (
         <div className="modal-backdrop no-print" style={{ zIndex: 1250, padding: '1rem' }}>
           <div className="modal-dialog" style={{ maxWidth: '650px', width: '100%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
@@ -3202,7 +3234,7 @@ export default function InventoryManager({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Smartphone size={18} color="#10B981" />
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Registered IMEIs & Units</h3>
+                  <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>{['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(activeImeiViewerItem.category) ? 'Registered IMEIs & Units' : 'Registered Serial Numbers & Units'}</h3>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                     {activeImeiViewerItem.name} ({activeImeiViewerItem.stock} in stock)
                   </div>
@@ -3237,11 +3269,11 @@ export default function InventoryManager({
                           <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Shelf: {u.rack || activeImeiViewerItem.rack}/{u.bin || activeImeiViewerItem.bin}</span>
                         </div>
                         <div style={{ display: 'flex', gap: '0.85rem', marginTop: '0.25rem', fontFamily: 'var(--font-mono)', fontSize: '0.74rem' }}>
-                          {u.imei1 && (
-                            <span style={{ color: '#10B981', fontWeight: 700 }}>IMEI 1: {u.imei1}</span>
+                          {(u.imei1 || u.serialNo1) && (
+                            <span style={{ color: '#10B981', fontWeight: 700 }}>{['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(activeImeiViewerItem.category) ? 'IMEI 1' : 'Serial No. 1'}: {u.imei1 || u.serialNo1}</span>
                           )}
-                          {u.imei2 && (
-                            <span style={{ color: 'var(--text-muted)' }}>IMEI 2: {u.imei2}</span>
+                          {(u.imei2 || u.serialNo2) && (
+                            <span style={{ color: 'var(--text-muted)' }}>{['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(activeImeiViewerItem.category) ? 'IMEI 2' : 'Serial No. 2'}: {u.imei2 || u.serialNo2}</span>
                           )}
                         </div>
                       </div>
@@ -3267,7 +3299,7 @@ export default function InventoryManager({
                         )}
                         <button
                           type="button"
-                          onClick={() => handleCopy(u.imei1 || u.barcode, `view-${idx}`)}
+                          onClick={() => handleCopy(u.imei1 || u.imei2 || u.serialNo1 || u.serialNo2 || u.barcode, `view-${idx}`)}
                           className="btn-secondary"
                           style={{ padding: '0.2rem 0.45rem', fontSize: '0.68rem' }}
                         >
@@ -3294,7 +3326,7 @@ export default function InventoryManager({
                         fontSize: '0.78rem'
                       }}
                     >
-                      <span style={{ fontWeight: 700, color: '#10B981' }}>#{idx + 1} IMEI: {im}</span>
+                      <span style={{ fontWeight: 700, color: '#10B981' }}>#{idx + 1} {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(activeImeiViewerItem.category) ? 'IMEI' : 'Serial No.'}: {im}</span>
                       <button
                         type="button"
                         onClick={() => handleCopy(im, `raw-${idx}`)}
@@ -3308,7 +3340,7 @@ export default function InventoryManager({
                 </div>
               ) : (
                 <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                  No IMEIs assigned to this item.
+                  No {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(activeImeiViewerItem.category) ? 'IMEIs' : 'serial numbers'} assigned to this item.
                 </div>
               )}
             </div>

@@ -47,6 +47,9 @@ export default function InvoicesHub({
 
   // View Invoice Modal State
   const [selectedViewInvoice, setSelectedViewInvoice] = useState(null);
+  const [collectAmount, setCollectAmount] = useState('');
+  const [collectMode, setCollectMode] = useState('Cash');
+  const [collectReference, setCollectReference] = useState('');
 
   // Customer Profile Modal State (from Customer page)
   const [selectedCustomerModal, setSelectedCustomerModal] = useState(null);
@@ -56,6 +59,43 @@ export default function InvoicesHub({
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const getInvoiceBalance = (invoice) => Math.max(0, Number(invoice?.balanceDue ?? invoice?.khataDue ?? 0));
+
+  const handleCollectBalance = (invoice) => {
+    const due = getInvoiceBalance(invoice);
+    const amount = Number(collectAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > due) {
+      showToast(`Enter an amount between ₹1 and ₹${due.toLocaleString('en-IN')}.`);
+      return;
+    }
+    if (['UPI', 'Card'].includes(collectMode) && !collectReference.trim()) {
+      showToast(`Enter the ${collectMode === 'UPI' ? 'UPI transaction' : 'card approval'} reference.`);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const newDue = Math.max(0, due - amount);
+    const updatedInvoice = {
+      ...invoice,
+      paidAmount: Number(invoice.paidAmount || 0) + amount,
+      balanceDue: newDue,
+      khataDue: newDue,
+      paymentStatus: newDue > 0 ? 'PARTIAL' : 'PAID',
+      payments: [...(invoice.payments || []), { id: `PAY-${Date.now()}`, date: now, amount, mode: collectMode, reference: collectReference.trim() }]
+    };
+    setInvoices(prev => prev.map(row => row.invoiceNo === invoice.invoiceNo ? updatedInvoice : row));
+    if (invoice.customerPhone) {
+      const normalizedPhone = invoice.customerPhone.replace(/\D/g, '');
+      setCustomers(prev => prev.map(customer => customer.phone?.replace(/\D/g, '') === normalizedPhone
+        ? { ...customer, balanceDue: Math.max(0, Number(customer.balanceDue || 0) - amount) }
+        : customer));
+    }
+    setSelectedViewInvoice(updatedInvoice);
+    setCollectAmount('');
+    setCollectReference('');
+    showToast(`₹${amount.toLocaleString('en-IN')} received for ${invoice.invoiceNo}.`);
   };
 
   // Filtered Invoices
@@ -131,8 +171,12 @@ export default function InvoicesHub({
     const cgst = isNonGstInv ? 0 : gst / 2;
     const sgst = isNonGstInv ? 0 : gst / 2;
 
-    const paid = invoiceToEdit.paymentMode === 'Khata' ? 0 : grand;
-    const khata = invoiceToEdit.paymentMode === 'Khata' ? grand : 0;
+    const persistedInvoice = invoices.find(inv => inv.invoiceNo === invoiceToEdit.invoiceNo);
+    const paid = invoiceToEdit.paymentMode === 'Khata'
+      ? 0
+      : Number(persistedInvoice?.paidAmount ?? (invoiceToEdit.paymentMode === 'Khata' ? 0 : persistedInvoice?.grandTotal ?? grand));
+    const isFinancedInvoice = Boolean(invoiceToEdit.emiDetails?.isEmi || String(invoiceToEdit.paymentMode || '').startsWith('EMI'));
+    const khata = invoiceToEdit.paymentMode === 'Khata' ? grand : (isFinancedInvoice ? 0 : Math.max(0, grand - paid));
 
     const updatedInvoice = {
       ...invoiceToEdit,
@@ -147,10 +191,15 @@ export default function InvoicesHub({
       grandTotal: grand,
       paidAmount: paid,
       khataDue: khata,
+      balanceDue: khata,
+      paymentStatus: isFinancedInvoice ? 'EMI_SANCTIONED' : (khata > 0 ? (paid > 0 ? 'PARTIAL' : 'KHATA_DUE') : 'PAID'),
       totalProfit: invoiceToEdit.items.reduce((s, it) => s + ((Number(it.rate) - (Number(it.buyPrice) || 0)) * Number(it.qty)), 0) - disc
     };
 
     setInvoices(prev => prev.map(inv => inv.invoiceNo === updatedInvoice.invoiceNo ? updatedInvoice : inv));
+
+    const previousDue = getInvoiceBalance(persistedInvoice);
+    const dueChange = khata - previousDue;
 
     // Update customer if exists
     if (updatedInvoice.customerPhone) {
@@ -160,7 +209,8 @@ export default function InvoicesHub({
             ...c,
             name: updatedInvoice.customerName || c.name,
             address: updatedInvoice.customerAddress || c.address,
-            gstin: updatedInvoice.customerGstin || c.gstin
+            gstin: updatedInvoice.customerGstin || c.gstin,
+            balanceDue: Math.max(0, Number(c.balanceDue || 0) + dueChange)
           };
         }
         return c;
@@ -226,7 +276,7 @@ export default function InvoicesHub({
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">${idx + 1}</td>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">
           <strong style="color: #0f172a;">${it.name}</strong>
-          ${it.imeis && it.imeis.length > 0 ? `<div style="font-size: 11px; color: #64748b; font-family: monospace;">IMEI/Ref: ${it.imeis.join(', ')}</div>` : ''}
+          ${it.imeis && it.imeis.length > 0 ? `<div style="font-size: 11px; color: #64748b; font-family: monospace;">${['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(it.category) ? 'IMEI' : 'Serial No.'}: ${it.imeis.join(', ')}</div>` : ''}
           ${it.warranty ? `<div style="font-size: 11px; color: #4338ca;">🛡️ Warranty: ${it.warranty}</div>` : ''}
         </td>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: center;">${it.qty || 1}</td>
@@ -281,10 +331,10 @@ export default function InvoicesHub({
       ${shopConfig?.name && shopConfig.name.trim().toUpperCase() !== 'ALZINO' ? `<h1 class="title">${shopConfig.name}</h1>` : ''}
       <div class="meta">${shopConfig?.tagline || 'Smart Mobiles • Used Devices • Electronics • Repairing Lab'}</div>
       <div class="meta">${shopConfig?.address || 'Old Bus Stand, Bodhan, Nizamabad, Telangana – 503185'}</div>
-      <div class="meta">Ph: ${shopConfig?.phone || '+91 91212 12292'} ${shopConfig?.gstin ? `| GSTIN: ${shopConfig.gstin}` : ''}</div>
+      <div class="meta">Ph: ${shopConfig?.phone || '+91 91212 12292'} ${!inv.isNonGst && shopConfig?.gstin ? `| GSTIN: ${shopConfig.gstin}` : ''}</div>
     </div>
     <div style="text-align: right;">
-      <h2 style="margin: 0; font-size: 18px; color: #1e1b4b; font-weight: 800;">${inv.invoiceType || (inv.isNonGst ? 'Cash Memo' : 'Tax Invoice')}</h2>
+      <h2 style="margin: 0; font-size: 18px; color: #1e1b4b; font-weight: 800;">${inv.isNonGst ? 'CASH MEMO' : (inv.invoiceType || 'GST Tax Invoice')}</h2>
       <div class="badge">BILL #: ${inv.invoiceNo}</div>
       <div class="meta"><strong>Date:</strong> ${inv.date}</div>
       <div class="meta"><strong>Payment:</strong> ${inv.paymentMode}</div>
@@ -344,19 +394,16 @@ export default function InvoicesHub({
         <span>Grand Total:</span>
         <span style="font-family: monospace;">₹${Number(inv.grandTotal).toLocaleString('en-IN')}</span>
       </div>
-      ${inv.advancePaid > 0 ? `
+      ${Number(inv.paidAmount || inv.advancePaid || 0) > 0 && Number(inv.paidAmount || inv.advancePaid || 0) < Number(inv.grandTotal || 0) ? `
       <div class="summary-row" style="color: #64748b;">
-        <span>Advance Paid:</span>
-        <span style="font-family: monospace;">-₹${Number(inv.advancePaid).toLocaleString('en-IN')}</span>
+        <span>Amount Paid:</span>
+        <span style="font-family: monospace;">-₹${Number(inv.paidAmount || inv.advancePaid).toLocaleString('en-IN')}</span>
       </div>
-      <div class="summary-row" style="font-weight: 700; color: #047857;">
-        <span>Balance Collected:</span>
-        <span style="font-family: monospace;">₹${Number(inv.balanceCollectedNow ?? (inv.grandTotal - inv.advancePaid)).toLocaleString('en-IN')}</span>
-      </div>` : ''}
-      ${inv.khataDue > 0 ? `
+      ` : ''}
+      ${(inv.balanceDue ?? inv.khataDue) > 0 ? `
       <div class="summary-row" style="color: #dc2626; font-weight: 800;">
-        <span>Balance Due (Khata):</span>
-        <span style="font-family: monospace;">₹${Number(inv.khataDue).toLocaleString('en-IN')}</span>
+        <span>Balance Due:</span>
+        <span style="font-family: monospace;">₹${Number(inv.balanceDue ?? inv.khataDue).toLocaleString('en-IN')}</span>
       </div>` : ''}
     </div>
   </div>
@@ -706,7 +753,7 @@ export default function InvoicesHub({
                             </div>
                             {it.imeis && it.imeis.length > 0 && (
                               <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-                                IMEI/Ref: {it.imeis.join(', ')}
+                                {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(it.category) ? 'IMEI' : 'Serial No.'}: {it.imeis.join(', ')}
                               </div>
                             )}
                             {it.warranty && (
@@ -778,9 +825,9 @@ export default function InvoicesHub({
                             )}
                           </div>
                         )}
-                        {inv.khataDue > 0 && (
+                        {getInvoiceBalance(inv) > 0 && (
                           <div style={{ fontSize: '0.7rem', color: 'var(--status-red)', fontWeight: 700, marginTop: '0.15rem' }}>
-                            Due: ₹{inv.khataDue.toLocaleString()}
+                            Due: ₹{getInvoiceBalance(inv).toLocaleString()}
                           </div>
                         )}
                       </td>
@@ -1294,7 +1341,7 @@ export default function InvoicesHub({
                           <strong style={{ display: 'block', fontSize: '0.85rem' }}>{it.name}</strong>
                           {it.imeis && it.imeis.length > 0 && (
                             <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                              IMEI: {it.imeis.join(', ')}
+                              {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(it.category) ? 'IMEI' : 'Serial No.'}: {it.imeis.join(', ')}
                             </span>
                           )}
                           {it.warranty && (
@@ -1360,15 +1407,24 @@ export default function InvoicesHub({
                       <strong style={{ fontFamily: 'var(--font-mono)' }}>-₹{Number(selectedViewInvoice.advancePaid).toLocaleString('en-IN')}</strong>
                     </div>
                   )}
-                  {selectedViewInvoice.khataDue > 0 && (
+                  {getInvoiceBalance(selectedViewInvoice) > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--status-red)', fontWeight: 800 }}>
-                      <span>Khata Balance Due:</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>₹{Number(selectedViewInvoice.khataDue).toLocaleString('en-IN')}</strong>
+                      <span>Balance Due:</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)' }}>₹{getInvoiceBalance(selectedViewInvoice).toLocaleString('en-IN')}</strong>
                     </div>
                   )}
                 </div>
               </div>
 
+              {getInvoiceBalance(selectedViewInvoice) > 0 && (
+                <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.85rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.55rem', alignItems: 'end' }}>
+                  <div style={{ gridColumn: '1 / -1', fontWeight: 800 }}>Receive remaining payment · ₹{getInvoiceBalance(selectedViewInvoice).toLocaleString('en-IN')} due</div>
+                  <label style={{ fontSize: '0.75rem' }}>Amount received<input className="input-field" type="number" min="1" max={getInvoiceBalance(selectedViewInvoice)} value={collectAmount} onChange={event => setCollectAmount(event.target.value)} placeholder="Enter amount" /></label>
+                  <label style={{ fontSize: '0.75rem' }}>Method<select className="input-field" value={collectMode} onChange={event => setCollectMode(event.target.value)}><option>Cash</option><option>UPI</option><option>Card</option></select></label>
+                  {collectMode !== 'Cash' && <label style={{ fontSize: '0.75rem' }}>Transaction / approval reference<input className="input-field" value={collectReference} onChange={event => setCollectReference(event.target.value)} placeholder="Enter reference" /></label>}
+                  <button type="button" className="btn-primary" onClick={() => handleCollectBalance(selectedViewInvoice)} style={{ justifyContent: 'center' }}>Save Payment</button>
+                </div>
+              )}
             </div>
 
             {/* Modal Actions */}

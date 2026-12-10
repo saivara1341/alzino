@@ -6,6 +6,23 @@ import { clearAuthenticatorSession, storeAuthenticatorSession } from '../utils/a
 
 const inputStyle = { width: '100%', padding: '0.7rem 0.8rem', borderRadius: 8, border: '1px solid var(--border-color)', background: 'var(--surface-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' };
 
+async function functionErrorMessage(invokeError, data, fallback) {
+  if (data?.error) return data.error;
+
+  // FunctionsHttpError keeps the Edge Function response on `context`. Read
+  // that body so callers see the actionable server message instead of only
+  // “Edge Function returned a non-2xx status code”.
+  const response = invokeError?.context;
+  if (response && typeof response.clone === 'function') {
+    try {
+      const body = await response.clone().json();
+      if (typeof body?.error === 'string' && body.error) return body.error;
+    } catch { /* Fall back to the SDK error when there is no JSON response. */ }
+  }
+
+  return invokeError?.message || fallback;
+}
+
 export default function AuthenticatorLoginModal({ portal, isOpen, onClose, onSuccess }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,7 +71,7 @@ export default function AuthenticatorLoginModal({ portal, isOpen, onClose, onSuc
       const client = getSupabaseClient();
       if (!client || !isSupabaseConfigured()) throw new Error('Cloud authentication is not configured for this deployment.');
       const { data, error: invokeError } = await client.functions.invoke('authenticator-session', { body: { action: 'login', portal, code } });
-      if (invokeError) throw new Error(data?.error || invokeError.message || 'Could not verify the authenticator code.');
+      if (invokeError) throw new Error(await functionErrorMessage(invokeError, data, 'Could not verify the authenticator code.'));
       if (data?.error || !data?.accessToken) throw new Error(data?.error || 'The authenticator service returned no session.');
       storeAuthenticatorSession(data.accessToken, portal);
       window.dispatchEvent(new Event('alzino-cloud-auth-ready'));
@@ -73,7 +90,7 @@ export default function AuthenticatorLoginModal({ portal, isOpen, onClose, onSuc
       const client = getSupabaseClient();
       if (!client || !isSupabaseConfigured()) throw new Error('Cloud authentication is not configured.');
       const { data, error: invokeError } = await client.functions.invoke('authenticator-session', { body: { action: 'setup', setupToken } });
-      if (invokeError) throw new Error(data?.error || invokeError.message);
+      if (invokeError) throw new Error(await functionErrorMessage(invokeError, data, 'Could not initialize authenticator setup.'));
       if (data?.error) throw new Error(data.error);
       setSetupData(data);
       setMessage('Scan each QR code with the matching authenticator app. This setup key is shown only once.');
@@ -89,7 +106,7 @@ export default function AuthenticatorLoginModal({ portal, isOpen, onClose, onSuc
       const { data, error: invokeError } = await client.functions.invoke('authenticator-session', {
         body: { action: 'confirm-setup', setupToken, adminCode, cashierCode }
       });
-      if (invokeError) throw new Error(data?.error || invokeError.message);
+      if (invokeError) throw new Error(await functionErrorMessage(invokeError, data, 'Could not verify both authenticator apps.'));
       if (data?.error) throw new Error(data.error);
       setSetupData(null); setSetupMode(false); setSetupToken(''); setAdminCode(''); setCashierCode(''); setCode('');
       setMessage('Both authenticator apps are active. Sign in with a fresh code.');

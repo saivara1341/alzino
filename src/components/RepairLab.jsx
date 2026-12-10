@@ -20,7 +20,8 @@ import {
   User,
   Phone,
   Box,
-  X
+  X,
+  Trash2
 } from 'lucide-react';
 import { openWhatsAppRepairUpdate } from '../utils/whatsappAutomation';
 import { getCustomTechnicians, saveCustomTechnicians } from '../utils/customTaxonomy';
@@ -683,6 +684,7 @@ export default function RepairLab({
                     )}
                   </div>
 
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                   <select
                     value={job.status}
                     onChange={(e) => updateStatus(job.jobId, e.target.value)}
@@ -704,6 +706,15 @@ export default function RepairLab({
                     <option value="Ready for Delivery">Ready for Delivery</option>
                     <option value="Delivered">Delivered</option>
                   </select>
+                  <button type="button" className="btn-outline" aria-label={`Delete repair card ${job.jobId}`} title="Delete repair card" onClick={() => {
+                    const message = isBilled
+                      ? `Delete repair card ${job.jobId}? Its invoice and payment history will remain in Invoices.`
+                      : `Delete repair card ${job.jobId}?`;
+                    if (window.confirm(message)) setRepairJobs(prev => prev.filter(row => row.jobId !== job.jobId));
+                  }} style={{ padding: '0.25rem 0.4rem', color: 'var(--status-red)', borderColor: 'var(--status-red)' }}>
+                    <Trash2 size={14} />
+                  </button>
+                  </div>
                 </div>
 
                 {/* Device & Customer Info */}

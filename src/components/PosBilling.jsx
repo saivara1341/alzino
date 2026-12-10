@@ -98,6 +98,10 @@ export default function PosBilling({
   const [splitUpiAmount, setSplitUpiAmount] = useState(0);
   const [splitUpiTxnRef, setSplitUpiTxnRef] = useState('');
   const [splitVerified, setSplitVerified] = useState(false);
+  const [advancePaymentAmount, setAdvancePaymentAmount] = useState('');
+  const [advancePaymentMethod, setAdvancePaymentMethod] = useState('Cash');
+  const [advancePaymentReference, setAdvancePaymentReference] = useState('');
+  const [advancePaymentConfirmed, setAdvancePaymentConfirmed] = useState(false);
 
   // Multi-Bank UPI & Standee QR state
   const upiAccountsList = useMemo(() => {
@@ -210,8 +214,8 @@ export default function PosBilling({
         item.description || '',
         item.barcode || '',
         ...(item.barcodes || []),
-        ...(item.imeis || []),
-        ...((item.units || []).flatMap(u => [u.imei1, u.imei2, u.barcode, u.color].filter(Boolean)))
+        ...(item.serialNumbers || item.imeis || []),
+        ...((item.units || []).flatMap(u => [u.imei1, u.imei2, u.serialNo1, u.serialNo2, u.barcode, u.color].filter(Boolean)))
       ].join(' ').toLowerCase();
 
       return matchesCategory && matchesTax && words.every(word => haystack.includes(word));
@@ -227,7 +231,8 @@ export default function PosBilling({
 
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
-      const hasImeis = product.imeis && product.imeis.length > 0;
+      const productIdentifiers = product.serialNumbers?.length ? product.serialNumbers : (product.imeis || []);
+      const hasImeis = productIdentifiers.length > 0;
       
       if (existing) {
         if (existing.qty >= product.stock) {
@@ -237,7 +242,7 @@ export default function PosBilling({
         
         let assignedImei = specificImei;
         if (hasImeis && !assignedImei) {
-          assignedImei = product.imeis.find(im => !existing.selectedImeis.includes(im)) || '';
+          assignedImei = productIdentifiers.find(im => !existing.selectedImeis.includes(im)) || '';
         }
 
         return prev.map(item => {
@@ -251,7 +256,8 @@ export default function PosBilling({
           return item;
         });
       } else {
-        const initialImei = specificImei || (hasImeis ? product.imeis[0] : '');
+        const initialImei = specificImei || (hasImeis ? productIdentifiers[0] : '');
+        const isMobileProduct = ['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(product.category);
         return [
           ...prev,
           {
@@ -266,7 +272,8 @@ export default function PosBilling({
             gstRate: product.gstRate || 18,
             qty: 1,
             availableStock: product.stock,
-            allImeis: product.imeis || [],
+            allImeis: productIdentifiers,
+            identifierLabel: isMobileProduct ? 'IMEI' : 'Serial No.',
             selectedImeis: initialImei ? [initialImei] : [],
             color: product.color || '',
             ram: product.ram || '',
@@ -283,11 +290,13 @@ export default function PosBilling({
     const exactMatch = inventory.find(item => 
       (item.barcode && item.barcode.trim().toLowerCase() === clean) ||
       (item.barcodes && item.barcodes.some(b => b && b.trim().toLowerCase() === clean)) ||
-      (item.imeis && item.imeis.some(imei => imei && imei.trim().toLowerCase() === clean)) ||
+      ([...(item.serialNumbers || []), ...(item.imeis || [])].some(imei => imei && imei.trim().toLowerCase() === clean)) ||
       (item.units && item.units.some(u => 
         (u.barcode && u.barcode.trim().toLowerCase() === clean) ||
         (u.imei1 && u.imei1.trim().toLowerCase() === clean) ||
-        (u.imei2 && u.imei2.trim().toLowerCase() === clean)
+        (u.imei2 && u.imei2.trim().toLowerCase() === clean) ||
+        (u.serialNo1 && u.serialNo1.trim().toLowerCase() === clean) ||
+        (u.serialNo2 && u.serialNo2.trim().toLowerCase() === clean)
       ))
     );
 
@@ -298,14 +307,16 @@ export default function PosBilling({
         setTimeout(() => setScanNotification(''), 3500);
         return;
       }
-      let matchedImei = exactMatch.imeis ? exactMatch.imeis.find(i => i.trim().toLowerCase() === clean) : null;
+      let matchedImei = [...(exactMatch.serialNumbers || []), ...(exactMatch.imeis || [])].find(i => i.trim().toLowerCase() === clean) || null;
       if (!matchedImei && exactMatch.units) {
         const u = exactMatch.units.find(un => 
           (un.barcode && un.barcode.trim().toLowerCase() === clean) ||
           (un.imei1 && un.imei1.trim().toLowerCase() === clean) ||
-          (un.imei2 && un.imei2.trim().toLowerCase() === clean)
+          (un.imei2 && un.imei2.trim().toLowerCase() === clean) ||
+          (un.serialNo1 && un.serialNo1.trim().toLowerCase() === clean) ||
+          (un.serialNo2 && un.serialNo2.trim().toLowerCase() === clean)
         );
-        if (u) matchedImei = u.imei1 || u.imei2;
+        if (u) matchedImei = u.imei1 || u.imei2 || u.serialNo1 || u.serialNo2;
       }
       addToCart(exactMatch, matchedImei);
       playDeviceBeep('double');
@@ -342,10 +353,10 @@ export default function PosBilling({
       const q = searchTerm.trim().toLowerCase();
       const exactMatch = inventory.find(item => 
         (item.barcode && item.barcode.toLowerCase() === q) ||
-        (item.imeis && item.imeis.some(imei => imei.toLowerCase() === q))
+        ([...(item.serialNumbers || []), ...(item.imeis || [])].some(imei => imei.toLowerCase() === q))
       );
       if (exactMatch && exactMatch.stock > 0) {
-        const matchedImei = exactMatch.imeis ? exactMatch.imeis.find(i => i.toLowerCase() === q) : null;
+        const matchedImei = [...(exactMatch.serialNumbers || []), ...(exactMatch.imeis || [])].find(i => i.toLowerCase() === q) || null;
         addToCart(exactMatch, matchedImei);
         playDeviceBeep('double');
         setScanNotification(`✓ Scanned: ${exactMatch.name}`);
@@ -618,6 +629,10 @@ export default function PosBilling({
     setSplitUpiAmount(grandTotal - Math.round(grandTotal / 2));
     setSplitUpiTxnRef('');
     setSplitVerified(false);
+    setAdvancePaymentAmount('');
+    setAdvancePaymentMethod('Cash');
+    setAdvancePaymentReference('');
+    setAdvancePaymentConfirmed(false);
     setEmiDownPayment(0);
     setEmiDownPaymentMode('Cash');
     setEmiDownPaymentUpiRef('');
@@ -651,6 +666,21 @@ export default function PosBilling({
       alert('Enter the card terminal approval / transaction ID before completing the sale.');
       return;
     }
+    if (paymentMode === 'Advance') {
+      const amount = Number(advancePaymentAmount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount >= grandTotal) {
+        alert(`Enter an advance greater than ₹0 and less than the bill total of ₹${grandTotal.toLocaleString()}.`);
+        return;
+      }
+      if (!advancePaymentConfirmed) {
+        alert('Confirm that the advance payment has been received before creating the invoice.');
+        return;
+      }
+      if (advancePaymentMethod !== 'Cash' && !advancePaymentReference.trim()) {
+        alert(`Enter the ${advancePaymentMethod} transaction or approval reference.`);
+        return;
+      }
+    }
     const prefix = isNonGst ? 'ALZ-EST' : 'ALZ-INV';
     const invoiceNo = `${prefix}-${String(invoices.length + 83).padStart(4, '0')}`;
     const today = new Date().toISOString().split('T')[0];
@@ -662,6 +692,7 @@ export default function PosBilling({
 
     const isEmi = paymentMode === 'EMI';
     const isSplit = paymentMode === 'Split';
+    const isAdvance = paymentMode === 'Advance';
 
     let actualPaid = 0;
     let khataDue = 0;
@@ -680,6 +711,10 @@ export default function PosBilling({
       actualPaid = (Number(splitCashAmount) || 0) + (Number(splitUpiAmount) || 0);
       khataDue = Math.max(0, grandTotal - actualPaid);
       effectivePaymentMode = 'Split (Cash + UPI)';
+    } else if (isAdvance) {
+      actualPaid = Number(advancePaymentAmount) || 0;
+      khataDue = Math.max(0, grandTotal - actualPaid);
+      effectivePaymentMode = `Advance (${advancePaymentMethod})`;
     } else {
       actualPaid = Number(paidAmount);
       khataDue = Math.max(0, grandTotal - actualPaid);
@@ -708,13 +743,13 @@ export default function PosBilling({
       invoiceNo,
       date: today,
       isNonGst,
-      invoiceType: isNonGst ? 'Non-GST Cash Memo / Estimate' : 'GST Tax Invoice',
+      invoiceType: isNonGst ? 'Cash Memo' : 'GST Tax Invoice',
       customerName: customerName.trim() || 'Counter Customer',
       customerPhone: customerPhone.trim(),
       customerAddress: customerAddress.trim() || 'Bodhan, Telangana',
       customerGstin: isNonGst ? '' : customerGstin.trim(),
       paymentMode: effectivePaymentMode,
-      paymentStatus: paymentMode === 'Khata' ? 'KHATA_DUE' : (isEmi ? 'EMI_SANCTIONED' : 'PAID'),
+      paymentStatus: paymentMode === 'Khata' ? 'KHATA_DUE' : (isEmi ? 'EMI_SANCTIONED' : (isAdvance ? 'PARTIAL' : 'PAID')),
       paymentConfirmedAt: new Date().toISOString(),
       paymentRef: paymentMode === 'UPI' ? upiTxnRef.trim() : (isEmi ? emiApprovalCode.trim() : (isSplit ? splitUpiTxnRef.trim() : (paymentMode === 'Card' ? cardAuthCode.trim() : ''))),
       emiDetails,
@@ -722,6 +757,9 @@ export default function PosBilling({
       cashTendered: paymentMode === 'Cash' ? cashReceived : null,
       cashDenominations: paymentMode === 'Cash' ? { ...cashDenominationCounts } : null,
       changeReturned: paymentMode === 'Cash' ? Math.max(0, cashReceived - grandTotal) : 0,
+      advancePaid: isAdvance ? actualPaid : 0,
+      balanceDue: khataDue,
+      payments: isAdvance ? [{ id: `PAY-${Date.now()}`, date: new Date().toISOString(), amount: actualPaid, mode: advancePaymentMethod, reference: advancePaymentReference.trim() }] : [],
       hidePaymentQr: true,
       notes: invoiceNotes.trim(),
       items: cart.map(item => ({
@@ -757,16 +795,19 @@ export default function PosBilling({
     setInventory(prev => prev.map(invItem => {
       const cartItem = cart.find(c => c.id === invItem.id);
       if (cartItem) {
+        const soldIdentifiers = cartItem.selectedImeis || [];
         const remainingImeis = (invItem.imeis || []).filter(
-          im => !cartItem.selectedImeis.includes(im)
+          im => !soldIdentifiers.includes(im)
         );
+        const remainingSerials = (invItem.serialNumbers || []).filter(im => !soldIdentifiers.includes(im));
         const remainingUnits = (invItem.units || []).filter(
-          u => !cartItem.selectedImeis.includes(u.imei1) && !cartItem.selectedImeis.includes(u.imei2)
+          u => !soldIdentifiers.includes(u.imei1) && !soldIdentifiers.includes(u.imei2) && !soldIdentifiers.includes(u.serialNo1) && !soldIdentifiers.includes(u.serialNo2)
         );
         return {
           ...invItem,
           stock: Math.max(0, invItem.stock - cartItem.qty),
           imeis: remainingImeis,
+          serialNumbers: remainingSerials,
           units: remainingUnits.length > 0 ? remainingUnits : (invItem.units ? [] : undefined)
         };
       }
@@ -1423,7 +1464,7 @@ export default function PosBilling({
                       <div style={{ marginBottom: '0.3rem', padding: '0.2rem 0.35rem', background: 'rgba(169, 188, 92, 0.08)', borderRadius: '4px' }}>
                         {item.selectedImeis.map((selectedImei, idx) => (
                           <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                            <span style={{ fontSize: '0.66rem', fontFamily: 'var(--font-mono)', color: 'var(--accent-primary)' }}>IMEI:</span>
+                            <span style={{ fontSize: '0.66rem', fontFamily: 'var(--font-mono)', color: 'var(--accent-primary)' }}>{item.identifierLabel || 'IMEI'}:</span>
                             {item.allImeis.length > 0 ? (
                               <select
                                 value={selectedImei}
@@ -1431,7 +1472,7 @@ export default function PosBilling({
                                 className="input-field"
                                 style={{ padding: '0.1rem 0.3rem', fontSize: '0.72rem', fontFamily: 'var(--font-mono)', height: '24px' }}
                               >
-                                <option value="">-- Choose IMEI --</option>
+                                <option value="">-- Choose {item.identifierLabel || 'IMEI'} --</option>
                                 {item.allImeis.map(im => (
                                   <option key={im} value={im}>{im}</option>
                                 ))}
@@ -1439,7 +1480,7 @@ export default function PosBilling({
                             ) : null}
                             <input
                               type="text"
-                              placeholder="Or type IMEI..."
+                              placeholder={`Or type ${item.identifierLabel || 'IMEI'}...`}
                               value={selectedImei}
                               onChange={(e) => updateItemImei(item.id, idx, e.target.value)}
                               className="input-field"
@@ -2312,6 +2353,7 @@ export default function PosBilling({
                   { id: 'Split', label: '⚡ Split Cash+UPI' },
                   { id: 'EMI', label: '🏷️ EMI Finance' },
                   { id: 'Card', label: '💳 Card' },
+                  { id: 'Advance', label: '💰 Advance / Part Payment' },
                   { id: 'Khata', label: '📒 Khata' },
                 ].map(pm => (
                   <button
@@ -3017,6 +3059,21 @@ export default function PosBilling({
                   <CheckCircle2 size={18} />
                   <span>Confirm Khata · Create Invoice (₹{grandTotal.toLocaleString()})</span>
                 </button>
+              </div>
+            )}
+
+            {paymentMode === 'Advance' && (
+              <div style={{ background: 'var(--surface-primary)', border: '1.5px solid var(--accent-primary)', borderRadius: 'var(--radius-md)', padding: '1.15rem', marginBottom: '1.25rem' }}>
+                <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '0.5rem' }}>💰 Receive an advance payment</div>
+                <p style={{ margin: '0 0 0.8rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Create the invoice now with the payment received and the remaining amount recorded as due.</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.6rem', alignItems: 'end' }}>
+                  <label className="input-label">Advance received (max ₹{Math.max(0, grandTotal - 1).toLocaleString()})<input className="input-field" type="number" min="1" max={Math.max(0, grandTotal - 1)} step="0.01" value={advancePaymentAmount} onChange={event => setAdvancePaymentAmount(event.target.value)} placeholder="Enter amount received" /></label>
+                  <label className="input-label">Payment method<select className="input-field" value={advancePaymentMethod} onChange={event => setAdvancePaymentMethod(event.target.value)}><option>Cash</option><option>UPI</option><option>Card</option></select></label>
+                  {advancePaymentMethod !== 'Cash' && <label className="input-label">Transaction / approval reference<input className="input-field" value={advancePaymentReference} onChange={event => setAdvancePaymentReference(event.target.value)} placeholder="Enter reference" /></label>}
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', padding: '0.5rem 0' }}><input type="checkbox" checked={advancePaymentConfirmed} onChange={event => setAdvancePaymentConfirmed(event.target.checked)} /> I confirm this advance was received</label>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', margin: '0.75rem 0', fontSize: '0.84rem' }}><span>Bill total: ₹{grandTotal.toLocaleString()}</span><strong style={{ color: 'var(--status-red)' }}>Remaining due: ₹{Math.max(0, grandTotal - (Number(advancePaymentAmount) || 0)).toLocaleString()}</strong></div>
+                <button type="button" onClick={handleConfirmAndGenerateInvoice} disabled={!advancePaymentConfirmed || !Number(advancePaymentAmount)} className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '0.75rem' }}><CheckCircle2 size={18} /><span>Confirm Advance · Create Invoice</span></button>
               </div>
             )}
 

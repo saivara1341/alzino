@@ -157,14 +157,12 @@ export default function PrintTemplates({
               <div style={{ fontSize: '10px' }}>Tel: {shopConfig.phone}</div>
               {!printData.isNonGst ? (
                 <div style={{ fontSize: '10px', fontWeight: 'bold' }}>GSTIN: {shopConfig.gstin}</div>
-              ) : (
-                <div style={{ fontSize: '10px', fontWeight: 'bold' }}>*** ESTIMATE / CASH MEMO (NON-GST) ***</div>
-              )}
+              ) : null}
             </div>
 
             {/* Invoice Meta */}
             <div style={{ borderBottom: '1px dashed #000', paddingBottom: '2mm', marginBottom: '2mm', fontSize: '10px' }}>
-              <div><strong>{printData.isNonGst ? 'ESTIMATE NO:' : 'INVOICE:'}</strong> {printData.invoiceNo}</div>
+              <div><strong>{printData.isNonGst ? 'BILL NO:' : 'INVOICE:'}</strong> {printData.invoiceNo}</div>
               <div><strong>DATE:</strong> {printData.date} | <strong>ADMIN:</strong> ALZINO POS</div>
               <div><strong>CUSTOMER:</strong> {printData.customerName || 'Walk-in'}</div>
               {printData.customerPhone && <div><strong>PHONE:</strong> {printData.customerPhone}</div>}
@@ -192,7 +190,7 @@ export default function PrintTemplates({
                     {item.imeis && item.imeis.length > 0 && (
                       <tr>
                         <td colSpan={3} style={{ fontSize: '9px', paddingLeft: '4px', color: '#222' }}>
-                          IMEI: {item.imeis.join(', ')}
+                          {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? 'IMEI' : 'Serial No.'}: {item.imeis.join(', ')}
                         </td>
                       </tr>
                     )}
@@ -409,7 +407,7 @@ export default function PrintTemplates({
                     {item.imeis && item.imeis.length > 0 && (
                       <tr>
                         <td colSpan={3} style={{ fontSize: '7.5px', paddingLeft: '2px', color: '#333' }}>
-                          IMEI: {item.imeis.join(', ')}
+                          {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? 'IMEI' : 'Serial No.'}: {item.imeis.join(', ')}
                         </td>
                       </tr>
                     )}
@@ -513,15 +511,15 @@ export default function PrintTemplates({
 
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: '18px', fontWeight: 800, color: '#111', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                      {printData.isNonGst ? 'ESTIMATE / CASH MEMO' : 'TAX INVOICE'}
+                      {printData.isNonGst ? 'CASH MEMO' : 'TAX INVOICE'}
                     </div>
                     <div style={{ fontSize: '10px', color: '#666', fontWeight: 700 }}>
                       {printData.isNonGst 
-                        ? (copyNum === 1 ? '(COMMERCIAL ESTIMATE / BILL OF SUPPLY)' : '(SHOP RECORD COPY)') 
+                        ? (copyNum === 1 ? '(CUSTOMER COPY)' : '(SHOP RECORD COPY)')
                         : (copyNum === 1 ? '(ORIGINAL FOR RECIPIENT)' : '(DUPLICATE FOR SUPPLIER / SHOP RECORD)')}
                     </div>
                     <div style={{ marginTop: '4mm', fontSize: '12px' }}>
-                      <div><strong>{printData.isNonGst ? 'Estimate No:' : 'Invoice No:'}</strong> {printData.invoiceNo}</div>
+                      <div><strong>{printData.isNonGst ? 'Bill No:' : 'Invoice No:'}</strong> {printData.invoiceNo}</div>
                       <div><strong>Date:</strong> {printData.date}</div>
                       <div><strong>Place of Supply:</strong> Telangana (36)</div>
                       {!printData.isNonGst && <div><strong>Reverse Charge:</strong> No</div>}
@@ -591,7 +589,7 @@ export default function PrintTemplates({
                             <div style={{ fontWeight: 700 }}>{item.name}</div>
                             {item.imeis && item.imeis.length > 0 && (
                               <div style={{ fontSize: '10px', color: '#333', fontFamily: 'monospace', marginTop: '2px' }}>
-                                IMEI/Serial: {item.imeis.join(', ')}
+                                {['New Mobiles', 'Used Mobiles', 'Feature Phones'].includes(item.category) ? 'IMEI' : 'Serial No.'}: {item.imeis.join(', ')}
                               </div>
                             )}
                             {(item.condition || item.warranty || item.accessories) && (
@@ -685,7 +683,7 @@ export default function PrintTemplates({
                       </div>
                     )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #3B60C5', marginTop: '3mm', paddingTop: '2mm', fontSize: '16px', fontWeight: 800, color: '#3B60C5' }}>
-                      <span>{printData.isRepairInvoice ? 'TOTAL SERVICE AMOUNT:' : (printData.isNonGst ? 'TOTAL ESTIMATE AMOUNT:' : 'GRAND TOTAL:')}</span>
+                      <span>{printData.isRepairInvoice ? 'TOTAL SERVICE AMOUNT:' : (printData.isNonGst ? 'TOTAL AMOUNT:' : 'GRAND TOTAL:')}</span>
                       <span>₹{printData.grandTotal.toLocaleString()}</span>
                     </div>
 

@@ -1,7 +1,8 @@
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
 import { getAuthenticatorIdentity } from './authenticatorSession';
-import { clearSsdIndexedDb } from './syncAndStorageEngine';
+import { clearSsdIndexedDb, loadFromSsdIndexedDb, saveToSsdIndexedDb } from './syncAndStorageEngine';
 import { clearAllProductImages, syncAllProductImagesToCloud } from './productImageStore';
+import { countValidInventoryProducts, inventoryLastGoodKey, readLastGoodInventorySnapshot, saveLastGoodInventorySnapshot, shouldPreserveInventorySnapshot } from './inventorySnapshotSafety';
 
 const STORE_STATE_TABLE = 'store_state';
 
@@ -55,6 +56,38 @@ const rememberCloudDomain = (orgId, key) => {
     known.add(key);
     localStorage.setItem(knownDomainsStorageKey(orgId), JSON.stringify([...known]));
   } catch {}
+};
+
+const getSavedInventorySnapshot = async orgId => {
+  let localSnapshot = null;
+  try { localSnapshot = JSON.parse(localStorage.getItem('ALZINO_ERP_INVENTORY') || 'null'); } catch {}
+  const lastGood = readLastGoodInventorySnapshot(localStorage, orgId);
+  if (countValidInventoryProducts(localSnapshot) > 0) {
+    if (countValidInventoryProducts(lastGood) >= 20 && countValidInventoryProducts(localSnapshot) < countValidInventoryProducts(lastGood) * 0.5) return lastGood;
+    return localSnapshot;
+  }
+  if (lastGood) return lastGood;
+  const indexedSnapshot = await loadFromSsdIndexedDb(inventoryLastGoodKey(orgId));
+  return countValidInventoryProducts(indexedSnapshot) > 0 ? indexedSnapshot : null;
+};
+
+const applyInventorySnapshotSafely = async (orgId, incoming, setter) => {
+  const localSnapshot = await getSavedInventorySnapshot(orgId);
+  if (shouldPreserveInventorySnapshot(localSnapshot || [], incoming)) {
+    if (localSnapshot) {
+      setter?.(localSnapshot);
+      try { localStorage.setItem('ALZINO_ERP_INVENTORY', JSON.stringify(localSnapshot)); } catch {}
+      console.warn(`[CloudSync] Preserved ${countValidInventoryProducts(localSnapshot)} saved products because the incoming inventory snapshot was empty or incomplete.`);
+      return localSnapshot;
+    }
+  }
+  setter?.(incoming);
+  if (countValidInventoryProducts(incoming) > 0) {
+    if (saveLastGoodInventorySnapshot(incoming, globalThis.localStorage, orgId)) {
+      try { await saveToSsdIndexedDb(inventoryLastGoodKey(orgId), incoming); } catch {}
+    }
+  }
+  return incoming;
 };
 
 let publicCatalogTimer = null;
@@ -232,8 +265,20 @@ const authRequired = () => ({ success: false, reason: 'Sign in with an authorize
 export const pushCollectionToCloud = (key, data) => {
   if (!isSupabaseConfigured() || !KEY_TO_DOMAIN[key]) return;
   if (conflictedDomains.has(key)) return;
-  if (debounceTimers[key]) clearTimeout(debounceTimers[key]);
   const cloudData = compactCloudPayload(key, data);
+  if (key === 'INVENTORY' && countValidInventoryProducts(cloudData) === 0) {
+    console.warn('[CloudSync] Skipped an empty inventory write.');
+    Promise.resolve().then(async () => {
+      const identityOrgId = getAuthenticatorIdentity()?.organizationId || null;
+      const savedInventory = await getSavedInventorySnapshot(identityOrgId);
+      if (savedInventory) {
+        try { localStorage.setItem('ALZINO_ERP_INVENTORY', JSON.stringify(savedInventory)); } catch {}
+        window.dispatchEvent(new CustomEvent('alzino-cloud-inventory-preserved', { detail: { inventory: savedInventory } }));
+      }
+    }).catch(error => console.warn('[CloudSync] Could not restore the last saved inventory:', error));
+    return;
+  }
+  if (debounceTimers[key]) clearTimeout(debounceTimers[key]);
   const serialized = serializePayload(cloudData);
   const domain = KEY_TO_DOMAIN[key];
   const knownScope = [...versionByScope.keys()].find(scope => scope.endsWith(`:${domain}`));
@@ -268,6 +313,44 @@ export const pushCollectionToCloud = (key, data) => {
       }
       const identity = getAuthenticatorIdentity();
       let expectedVersion = currentPending.baseVersion ?? versionByScope.get(scope);
+      if (key === 'INVENTORY') {
+        let previousInventory;
+        const previousSerialized = lastCloudPayloads.get(scope);
+        if (previousSerialized !== undefined) {
+          try { previousInventory = JSON.parse(previousSerialized); } catch {}
+        }
+        if (previousInventory === undefined) {
+          const { data: current, error: readError } = await client
+            .from(STORE_STATE_TABLE)
+            .select('payload, version')
+            .eq('organization_id', orgId)
+            .eq('domain', KEY_TO_DOMAIN[key])
+            .maybeSingle();
+          if (readError) throw readError;
+          previousInventory = current?.payload || [];
+          if (current) {
+            expectedVersion = Number(current.version || 1);
+            versionByScope.set(scope, expectedVersion);
+            lastCloudPayloads.set(scope, serializePayload(previousInventory));
+          } else {
+            expectedVersion = 0;
+            versionByScope.set(scope, 0);
+          }
+        }
+        const safetyBaseline = countValidInventoryProducts(previousInventory) > 0
+          ? previousInventory
+          : await getSavedInventorySnapshot(orgId);
+        if (shouldPreserveInventorySnapshot(safetyBaseline || [], cloudData)) {
+          const preserved = safetyBaseline;
+          if (preserved) {
+            try { localStorage.setItem('ALZINO_ERP_INVENTORY', JSON.stringify(preserved)); } catch {}
+            window.dispatchEvent(new CustomEvent('alzino-cloud-inventory-preserved', { detail: { inventory: preserved } }));
+          }
+          pendingCloudWrites.delete(key);
+          console.warn(`[CloudSync] Skipped an incomplete inventory write (${countValidInventoryProducts(cloudData)} incoming products).`);
+          return;
+        }
+      }
       if (expectedVersion === undefined) {
         const { data: current, error: readError } = await client
           .from(STORE_STATE_TABLE)
@@ -370,18 +453,21 @@ export const pullAllFromCloud = async (setters = {}) => {
   if (error) return { success: false, error: error.message };
   let count = 0;
   const foundDomains = new Set();
-  (data || []).forEach(row => {
+  for (const row of (data || [])) {
     const key = DOMAIN_TO_KEY[row.domain];
-    if (!key || !setters[key] || row.payload === undefined) return;
+    if (!key || !setters[key] || row.payload === undefined) continue;
     foundDomains.add(key);
     rememberCloudDomain(orgId, key);
     const scope = scopeKey(orgId, key);
     lastCloudPayloads.set(scope, serializePayload(row.payload));
     versionByScope.set(scope, Number(row.version || 1));
-    setters[key](row.payload);
-    try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(row.payload)); } catch {}
+    const appliedPayload = key === 'INVENTORY'
+      ? await applyInventorySnapshotSafely(orgId, row.payload, setters[key])
+      : row.payload;
+    if (key !== 'INVENTORY') setters[key](appliedPayload);
+    try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(appliedPayload)); } catch {}
     count++;
-  });
+  }
   for (const key of SYNC_KEYS) {
     if (foundDomains.has(key)) continue;
     versionByScope.set(scopeKey(orgId, key), 0);
@@ -389,6 +475,15 @@ export const pullAllFromCloud = async (setters = {}) => {
     // An absent row means "empty" only on devices that previously received
     // that domain from this shop. Preserve first-device local data so it can
     // still be deliberately seeded to a new, empty shop cloud.
+    if (key === 'INVENTORY') {
+      const savedInventory = await getSavedInventorySnapshot(orgId);
+      if (savedInventory) {
+        setters[key]?.(savedInventory);
+        try { localStorage.setItem('ALZINO_ERP_INVENTORY', JSON.stringify(savedInventory)); } catch {}
+        lastCloudPayloads.set(scopeKey(orgId, key), serializePayload([]));
+        continue;
+      }
+    }
     if (getKnownCloudDomains(orgId).has(key)) {
       pendingCloudWrites.delete(key);
       if (debounceTimers[key]) clearTimeout(debounceTimers[key]);
@@ -422,17 +517,30 @@ export const pullCollectionFromCloud = async (key, setter) => {
   } else {
     versionByScope.set(scope, 0);
     lastCloudPayloads.set(scope, serializePayload([]));
-    if (getKnownCloudDomains(orgId).has(key)) {
+    if (key === 'INVENTORY') {
+      const savedInventory = await getSavedInventorySnapshot(orgId);
+      if (savedInventory) {
+        setter?.(savedInventory);
+        try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(savedInventory)); } catch {}
+      } else if (getKnownCloudDomains(orgId).has(key)) {
+        setter?.([]);
+        try { localStorage.setItem(`ALZINO_ERP_${key}`, '[]'); } catch {}
+      }
+    } else if (getKnownCloudDomains(orgId).has(key)) {
       setter?.([]);
       try { localStorage.setItem(`ALZINO_ERP_${key}`, '[]'); } catch {}
       try { localStorage.removeItem(`ALZINO_ERP_SYNC_CONFLICT_${KEY_TO_DOMAIN[key]}`); } catch {}
     }
   }
   if (row) {
-    setter?.(payload);
-    try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(payload)); } catch {}
+    const appliedPayload = key === 'INVENTORY'
+      ? await applyInventorySnapshotSafely(orgId, payload, setter)
+      : payload;
+    if (key !== 'INVENTORY') setter?.(appliedPayload);
+    try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(appliedPayload)); } catch {}
+    return { success: true, count: 1, payload: appliedPayload };
   }
-  return { success: true, count: row ? 1 : 0, payload };
+  return { success: true, count: 0, payload };
 };
 
 export const pushAllToCloud = async (stateObj = {}) => {
@@ -520,7 +628,7 @@ export const subscribeRealtimeSync = (setters = {}) => {
       .on('postgres_changes', {
         event: '*', schema: 'public', table: STORE_STATE_TABLE,
         filter: `organization_id=eq.${orgId}`
-      }, payload => {
+      }, async payload => {
         const row = payload.eventType === 'DELETE' ? payload.old : payload.new;
         const key = row?.domain && DOMAIN_TO_KEY[row.domain];
         if (!key || !setters[key]) return;
@@ -532,6 +640,15 @@ export const subscribeRealtimeSync = (setters = {}) => {
           conflictedDomains.delete(key);
           versionByScope.set(scope, 0);
           lastCloudPayloads.set(scope, serializePayload([]));
+          if (key === 'INVENTORY') {
+            const savedInventory = await getSavedInventorySnapshot(orgId);
+            if (savedInventory) {
+              setters[key](savedInventory);
+              try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(savedInventory)); } catch {}
+              console.warn('[CloudSync] Preserved the local inventory after the cloud inventory row was removed.');
+              return;
+            }
+          }
           setters[key]([]);
           try { localStorage.setItem(`ALZINO_ERP_${key}`, '[]'); } catch {}
           try { localStorage.removeItem(`ALZINO_ERP_SYNC_CONFLICT_${KEY_TO_DOMAIN[key]}`); } catch {}
@@ -557,8 +674,11 @@ export const subscribeRealtimeSync = (setters = {}) => {
           return;
         }
         lastCloudPayloads.set(scope, serialized);
-        setters[key](row.payload);
-        try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(row.payload)); } catch {}
+        const appliedPayload = key === 'INVENTORY'
+          ? await applyInventorySnapshotSafely(orgId, row.payload, setters[key])
+          : row.payload;
+        if (key !== 'INVENTORY') setters[key](appliedPayload);
+        try { localStorage.setItem(`ALZINO_ERP_${key}`, JSON.stringify(appliedPayload)); } catch {}
       })
       .subscribe();
   };

@@ -379,6 +379,15 @@ export default function App() {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
+  useEffect(() => {
+    const restorePreservedInventory = event => {
+      const snapshot = event.detail?.inventory;
+      if (Array.isArray(snapshot) && snapshot.some(item => item?.id && item?.name)) setInventory(snapshot);
+    };
+    window.addEventListener('alzino-cloud-inventory-preserved', restorePreservedInventory);
+    return () => window.removeEventListener('alzino-cloud-inventory-preserved', restorePreservedInventory);
+  }, []);
+
   // Enforce Cashier Access Control: Cashier can access 'pos', 'repairs', 'inventory', 'barcodes'
   useEffect(() => {
     if (role === 'cashier' && !['pos', 'repairs', 'inventory', 'barcodes'].includes(activeTab)) {

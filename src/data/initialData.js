@@ -138,6 +138,8 @@ export const getStorageData = (key, fallback) => {
 };
 
 import { saveToSsdIndexedDb } from '../utils/syncAndStorageEngine';
+import { saveLastGoodInventorySnapshot, countValidInventoryProducts, inventoryLastGoodKey } from '../utils/inventorySnapshotSafety';
+import { getAuthenticatorIdentity } from '../utils/authenticatorSession';
 
 export const setStorageData = (key, data) => {
   try {
@@ -150,5 +152,13 @@ export const setStorageData = (key, data) => {
     saveToSsdIndexedDb(STORAGE_PREFIX + key, data);
   } catch (err) {
     console.debug("IndexedDB SSD persist notice:", err);
+  }
+  // Keep an independent recovery snapshot so a failed cloud hydration cannot
+  // erase the only local copy while writing an empty startup state.
+  if (key === 'INVENTORY' && countValidInventoryProducts(data) > 0) {
+    const organizationId = getAuthenticatorIdentity()?.organizationId || null;
+    if (saveLastGoodInventorySnapshot(data, globalThis.localStorage, organizationId)) {
+      try { saveToSsdIndexedDb(inventoryLastGoodKey(organizationId), data); } catch {}
+    }
   }
 };

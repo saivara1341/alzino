@@ -43,6 +43,7 @@ import { HardwareBarcodeScannerEngine, playDeviceBeep } from '../utils/hardwareD
 import CameraBarcodeScannerModal from './CameraBarcodeScannerModal';
 import { openWhatsAppInvoice } from '../utils/whatsappAutomation';
 import { lookupProductByBarcodeOrImei } from '../utils/productSuggestions';
+import { hasUsableSellingPrice } from '../utils/posPriceGuard';
 
 
 export default function PosBilling({ 
@@ -222,6 +223,10 @@ export default function PosBilling({
   const addToCart = (product, specificImei = null) => {
     if (product.stock <= 0) {
       alert(`"${product.name}" is currently out of stock!`);
+      return;
+    }
+    if (!hasUsableSellingPrice(product.sellPrice)) {
+      alert(`"${product.name}" has no selling price saved. Add the correct price before billing.`);
       return;
     }
 
@@ -1157,6 +1162,8 @@ export default function PosBilling({
             }}>
               {filteredProducts.map(prod => {
                 const isOut = prod.stock <= 0;
+                const hasPrice = hasUsableSellingPrice(prod.sellPrice);
+                const isUnavailable = isOut || !hasPrice;
                 const isLowStock = prod.stock > 0 && prod.stock <= (prod.lowStockThreshold || 2);
                 const inCartItem = cart.find(c => c.id === prod.id);
 
@@ -1164,14 +1171,14 @@ export default function PosBilling({
                   <div 
                     key={prod.id} 
                     className="hud-card"
-                    onClick={() => !isOut && addToCart(prod)}
+                    onClick={() => !isUnavailable && addToCart(prod)}
                     style={{ 
                       padding: '0.75rem', 
                       display: 'flex', 
                       flexDirection: 'column', 
                       justifyContent: 'space-between',
-                      opacity: isOut ? 0.45 : 1,
-                      cursor: isOut ? 'not-allowed' : 'pointer',
+                      opacity: isUnavailable ? 0.55 : 1,
+                      cursor: isUnavailable ? 'not-allowed' : 'pointer',
                       border: inCartItem ? '1.5px solid var(--accent-primary)' : isLowStock ? '1px solid var(--status-amber)' : undefined,
                       position: 'relative'
                     }}
@@ -1240,14 +1247,14 @@ export default function PosBilling({
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.45rem', borderTop: '1px solid var(--border-color)', marginTop: '0.4rem' }}>
                       <div style={{ fontSize: '1.05rem', fontWeight: 900, fontFamily: 'var(--font-heading)', color: 'var(--accent-primary)' }}>
-                        ₹{prod.sellPrice.toLocaleString()}
+                        {hasPrice ? `₹${Number(prod.sellPrice).toLocaleString()}` : 'Price missing'}
                       </div>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          addToCart(prod);
+                          if (!isUnavailable) addToCart(prod);
                         }}
-                        disabled={isOut}
+                        disabled={isUnavailable}
                         className="btn-primary"
                         style={{ padding: '0.2rem 0.6rem', fontSize: '0.74rem', fontWeight: 800 }}
                       >

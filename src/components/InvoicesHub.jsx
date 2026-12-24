@@ -546,7 +546,7 @@ export default function InvoicesHub({
       <div className="illoca-card" style={{ padding: '0.85rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         
         {/* Category Pill Filters */}
-        <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto', flexWrap: 'wrap', width: '100%' }}>
+        <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto', flexWrap: 'wrap' }}>
           {[
             { id: 'all', label: 'All Invoices' },
             { id: 'pos', label: 'POS Product Sales' },
@@ -580,7 +580,7 @@ export default function InvoicesHub({
         </div>
 
         {/* Date Filter & Search */}
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', width: '100%' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <div className="segmented-bar">
             {[
               { id: 'all', label: 'All Time' },
@@ -598,24 +598,15 @@ export default function InvoicesHub({
             ))}
           </div>
 
-          <div style={{ width: 'min(100%, 320px)', minWidth: '240px', position: 'relative', marginLeft: 'auto' }}>
-            <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--accent-primary)' }} />
+          <div style={{ width: '280px', position: 'relative' }}>
+            <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
             <input
               type="text"
               placeholder="Search invoice #, customer, phone, IMEI..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="input-field"
-              style={{
-                paddingLeft: '2rem',
-                fontSize: '0.8rem',
-                height: '36px',
-                width: '100%',
-                background: '#FFFFFF',
-                color: '#17231E',
-                border: '1px solid #C9D5CF',
-                boxShadow: '0 1px 3px rgba(12, 91, 67, 0.08)'
-              }}
+              style={{ paddingLeft: '2rem', fontSize: '0.8rem' }}
             />
           </div>
         </div>

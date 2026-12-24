@@ -396,17 +396,7 @@ export default function InventoryManager({
       if (sortBy === 'price-asc') return a.sellPrice - b.sellPrice;
       if (sortBy === 'price-desc') return b.sellPrice - a.sellPrice;
       if (sortBy === 'margin') return (b.sellPrice - b.buyPrice) - (a.sellPrice - a.buyPrice);
-      // Keep actionable stock at the top in the default view. Products with
-      // positive stock and a selling price come first, followed by stocked
-      // products that need pricing, then items with no stock.
-      const displayPriority = item => {
-        const hasStock = Number(item.stock) > 0;
-        const hasSellingPrice = Number(item.sellPrice) > 0;
-        if (hasStock && hasSellingPrice) return 0;
-        if (hasStock) return 1;
-        return 2;
-      };
-      return displayPriority(a) - displayPriority(b);
+      return 0;
     });
   }, [inventory, categoryFilter, brandFilter, stockFilter, searchTerm, sortBy]);
 

@@ -22,7 +22,7 @@ import {
   ShoppingBag,
   Smartphone,
   ShieldCheck,
-  Sparkles,
+  UsersRound,
   Filter,
   Eye,
   RefreshCw,
@@ -513,8 +513,8 @@ export default function CustomerKhata({
           }}
         >
           <div style={{ fontSize: '0.68rem', color: 'var(--status-teal)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700 }}>
-            <span>⭐ Sales & Repairs (Both)</span>
-            <Sparkles size={12} color="var(--status-teal)" />
+            <span>Sales & Repairs</span>
+            <UsersRound size={12} color="var(--status-teal)" />
           </div>
           <div style={{ fontSize: '1.2rem', fontWeight: 800, marginTop: '0.15rem', color: 'var(--status-teal)' }}>
             {countBoth}
@@ -641,20 +641,31 @@ export default function CustomerKhata({
               className="input-field"
               style={{ 
                 paddingLeft: '2rem', 
+                paddingRight: '2.2rem',
                 fontSize: '0.8rem', 
                 paddingTop: '0.35rem', 
                 paddingBottom: '0.35rem',
                 width: '100%'
               }}
             />
-            {searchTerm && (
-              <button 
-                onClick={() => setSearchTerm('')}
-                style={{ position: 'absolute', right: '0.5rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.75rem' }}
-              >
-                ✕
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              disabled={!searchTerm}
+              aria-label="Clear customer search"
+              title="Clear search"
+              style={{
+                position: 'absolute', right: '0.35rem', top: '50%', transform: 'translateY(-50%)',
+                display: 'grid', placeItems: 'center', width: '1.7rem', height: '1.7rem',
+                border: '1px solid var(--border-color)', borderRadius: '50%',
+                background: searchTerm ? 'var(--surface-primary)' : 'transparent',
+                cursor: searchTerm ? 'pointer' : 'default',
+                color: searchTerm ? 'var(--text-secondary)' : 'var(--text-muted)',
+                opacity: searchTerm ? 1 : 0.55
+              }}
+            >
+              <X size={13} />
+            </button>
           </div>
 
           <div style={{ display: 'flex', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
@@ -758,7 +769,7 @@ export default function CustomerKhata({
                             gap: '0.2rem',
                             width: 'fit-content'
                           }}>
-                            <Sparkles size={10} /> Both (Sales + Repair)
+                            <UsersRound size={10} /> Both (Sales + Repair)
                           </span>
                         ) : cust.hasPurchases ? (
                           <span style={{ 
